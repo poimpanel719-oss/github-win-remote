@@ -12,20 +12,44 @@ jobs:
       - name: 1. Install Desktop (XFCE) & XRDP
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y xfce4 xfce4-goodies xrdp dbus-x11
-          echo "xfce4-session" > ~/.xsession
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y xfce4 xfce4-goodies xrdp dbus-x11 xorgxrdp
           sudo systemctl enable xrdp
           sudo systemctl restart xrdp
 
-      - name: 2. Create User Account
+      - name: 2. Create User Account & Fix Session
         env:
           RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
         run: |
           sudo useradd -m -s /bin/bash mateenhbr || true
           echo "mateenhbr:${RDP_PASSWORD:-P@ssw0rd1qazXSW@#}" | sudo chpasswd
           sudo usermod -aG sudo mateenhbr
-          echo "xfce4-session" | sudo tee /home/mateenhbr/.xsession
+
+          cat <<'EOF' | sudo tee /home/mateenhbr/.xsession
+          #!/bin/sh
+          export XDG_SESSION_TYPE=x11
+          export XDG_CONFIG_DIRS=/etc/xdg/xdg-xfce:/etc/xdg
+          unset DBUS_SESSION_BUS_ADDRESS
+          unset XDG_RUNTIME_DIR
+          exec dbus-launch --exit-with-session startxfce4
+          EOF
+          sudo chmod +x /home/mateenhbr/.xsession
           sudo chown mateenhbr:mateenhbr /home/mateenhbr/.xsession
+
+          sudo cp /etc/xrdp/startwm.sh /etc/xrdp/startwm.sh.bak || true
+          cat <<'EOF' | sudo tee /etc/xrdp/startwm.sh
+          #!/bin/sh
+          if [ -r /etc/default/locale ]; then
+            . /etc/default/locale
+            export LANG LANGUAGE
+          fi
+          export XDG_SESSION_TYPE=x11
+          export XDG_CONFIG_DIRS=/etc/xdg/xdg-xfce:/etc/xdg
+          unset DBUS_SESSION_BUS_ADDRESS
+          unset XDG_RUNTIME_DIR
+          exec dbus-launch --exit-with-session startxfce4
+          EOF
+          sudo chmod +x /etc/xrdp/startwm.sh
+
           sudo adduser xrdp ssl-cert || true
           sudo systemctl restart xrdp
 
