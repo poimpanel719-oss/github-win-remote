@@ -5,7 +5,7 @@ on:
 
 jobs:
   desktop:
-    runs-on: macos-14 # یا macos-latest (در حال حاضر macos-26)
+    runs-on: macos-latest
     timeout-minutes: 360
 
     steps:
