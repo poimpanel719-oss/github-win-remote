@@ -12,11 +12,9 @@ jobs:
       - name: 1. Install Desktop (XFCE) & XRDP
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y xfce4 xfce4-goodies xrdp dbus-x11 xorgxrdp
-          sudo systemctl enable xrdp
-          sudo systemctl restart xrdp
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y xfce4 xfce4-goodies xrdp dbus-x11 xorgxrdp xterm
 
-      - name: 2. Create User Account & Fix Session
+      - name: 2. Configure XRDP & User
         env:
           RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
         run: |
@@ -24,29 +22,16 @@ jobs:
           echo "mateenhbr:${RDP_PASSWORD:-P@ssw0rd1qazXSW@#}" | sudo chpasswd
           sudo usermod -aG sudo mateenhbr
 
-          cat <<'EOF' | sudo tee /home/mateenhbr/.xsession
+          sudo sed -i 's/^FuseMountName=.*/FuseMountName=fuse/' /etc/xrdp/sesman.ini || true
+          sudo tee /etc/xrdp/startwm.sh >/dev/null <<'EOF'
           #!/bin/sh
+          export XDG_RUNTIME_DIR=/tmp/runtime-$(id -u)
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
           export XDG_SESSION_TYPE=x11
+          export XDG_DATA_DIRS=/usr/share/xfce4:/usr/local/share:/usr/share
           export XDG_CONFIG_DIRS=/etc/xdg/xdg-xfce:/etc/xdg
-          unset DBUS_SESSION_BUS_ADDRESS
-          unset XDG_RUNTIME_DIR
-          exec dbus-launch --exit-with-session startxfce4
-          EOF
-          sudo chmod +x /home/mateenhbr/.xsession
-          sudo chown mateenhbr:mateenhbr /home/mateenhbr/.xsession
-
-          sudo cp /etc/xrdp/startwm.sh /etc/xrdp/startwm.sh.bak || true
-          cat <<'EOF' | sudo tee /etc/xrdp/startwm.sh
-          #!/bin/sh
-          if [ -r /etc/default/locale ]; then
-            . /etc/default/locale
-            export LANG LANGUAGE
-          fi
-          export XDG_SESSION_TYPE=x11
-          export XDG_CONFIG_DIRS=/etc/xdg/xdg-xfce:/etc/xdg
-          unset DBUS_SESSION_BUS_ADDRESS
-          unset XDG_RUNTIME_DIR
-          exec dbus-launch --exit-with-session startxfce4
+          exec dbus-run-session -- startxfce4
           EOF
           sudo chmod +x /etc/xrdp/startwm.sh
 
@@ -70,9 +55,12 @@ jobs:
           echo "  >> Open mstsc and connect to: $TS_IP"
           echo "=================================================="
 
-      - name: 4. Keep Server Alive (up to 6 hours)
+      - name: 4. Keep Server Alive & Show Session Errors
         run: |
           for i in $(seq 1 350); do
             sleep 60
             echo "[$i/350] Ubuntu Desktop running..."
+            if [ "$i" -eq 1 ]; then
+              sudo tail -n 30 /var/log/xrdp-sesman.log /home/mateenhbr/.xsession-errors 2>/dev/null || true
+            fi
           done
