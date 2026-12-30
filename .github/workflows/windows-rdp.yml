@@ -1,3 +1,4 @@
+
 name: Ubuntu Cloud Desktop
 
 on:
@@ -5,62 +6,72 @@ on:
 
 jobs:
   desktop:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
 
     steps:
-      - name: 1. Install Desktop (XFCE) & XRDP
+      - name: 1. Install Desktop XFCE and XRDP
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y xfce4 xfce4-goodies xrdp dbus-x11 xorgxrdp xterm
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            xfce4 \
+            xfce4-goodies \
+            xrdp \
+            dbus-x11 \
+            xorgxrdp \
+            xterm
 
-      - name: 2. Configure XRDP & User
+      - name: 2. Configure XRDP and User
         env:
           RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
         run: |
+          if [ -z "$RDP_PASSWORD" ]; then
+            echo "RDP_PASSWORD secret is required"
+            exit 1
+          fi
+
           sudo useradd -m -s /bin/bash mateenhbr || true
-          echo "mateenhbr:${RDP_PASSWORD:-P@ssw0rd1qazXSW@#}" | sudo chpasswd
+          echo "mateenhbr:$RDP_PASSWORD" | sudo chpasswd
           sudo usermod -aG sudo mateenhbr
 
-          sudo sed -i 's/^FuseMountName=.*/FuseMountName=fuse/' /etc/xrdp/sesman.ini || true
-          sudo tee /etc/xrdp/startwm.sh >/dev/null <<'EOF'
-          #!/bin/sh
-          export XDG_RUNTIME_DIR=/tmp/runtime-$(id -u)
-          mkdir -p "$XDG_RUNTIME_DIR"
-          chmod 700 "$XDG_RUNTIME_DIR"
-          export XDG_SESSION_TYPE=x11
-          export XDG_DATA_DIRS=/usr/share/xfce4:/usr/local/share:/usr/share
-          export XDG_CONFIG_DIRS=/etc/xdg/xdg-xfce:/etc/xdg
-          exec dbus-run-session -- startxfce4
+          sudo tee /home/mateenhbr/.xsession >/dev/null <<'EOF'
+          startxfce4
           EOF
-          sudo chmod +x /etc/xrdp/startwm.sh
+
+          sudo chown mateenhbr:mateenhbr /home/mateenhbr/.xsession
 
           sudo adduser xrdp ssl-cert || true
+          sudo systemctl enable xrdp
           sudo systemctl restart xrdp
 
-      - name: 3. Install & Connect Tailscale VPN
-        timeout-minutes: 2
-        env:
-          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
-        run: |
-          curl -fsSL https://tailscale.com/install.sh | sh
-          sudo tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="github-ubuntu-desktop"
-          sleep 5
+          echo "XFCE and XRDP configured"
 
-          TS_IP=$(tailscale ip -4 | head -n 1)
-          echo "=================================================="
-          echo "  >>> UBUNTU DESKTOP IS READY (RDP over Tailscale) <<<"
-          echo "  Tailscale IP : $TS_IP"
-          echo "  Username     : mateenhbr"
-          echo "  >> Open mstsc and connect to: $TS_IP"
-          echo "=================================================="
+      - name: 3. Connect Tailscale
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
 
-      - name: 4. Keep Server Alive & Show Session Errors
+      - name: 4. Check Desktop Services
         run: |
-          for i in $(seq 1 350); do
+          echo "===== XRDP STATUS ====="
+          sudo systemctl status xrdp --no-pager || true
+
+          echo "===== NETWORK ====="
+          tailscale status
+          tailscale ip -4
+
+          echo "===== DESKTOP ====="
+          xfce4-session --version || true
+
+      - name: 5. Keep Runner Active
+        run: |
+          for i in $(seq 1 340); do
             sleep 60
-            echo "[$i/350] Ubuntu Desktop running..."
-            if [ "$i" -eq 1 ]; then
-              sudo tail -n 30 /var/log/xrdp-sesman.log /home/mateenhbr/.xsession-errors 2>/dev/null || true
-            fi
+            echo "Ubuntu Desktop running: $i/340"
           done
+
+      - name: 6. Collect Diagnostic Logs
+        if: always()
+        run: |
+          sudo journalctl -u xrdp -n 100 --no-pager || true
+          sudo journalctl -u xrdp-sesman -n 100 --no-pager || true
