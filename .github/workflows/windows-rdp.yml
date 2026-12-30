@@ -1,77 +1,68 @@
 
-name: Ubuntu Cloud Desktop
+name: My Mac Remote - Tailscale
 
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  desktop:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 360
+  macos:
+    name: macOS Remote Desktop
+    runs-on: macos-26
+    timeout-minutes: 30
 
     steps:
-      - name: 1. Install Desktop XFCE and XRDP
+      - name: 1. System Information
         run: |
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            xfce4 \
-            xfce4-goodies \
-            xrdp \
-            dbus-x11 \
-            xorgxrdp \
-            xterm
+          sw_vers
+          uname -m
+          system_profiler SPHardwareDataType
 
-      - name: 2. Configure XRDP and User
+      - name: 2. Configure Screen Sharing
         env:
-          RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
+          MAC_PASSWORD: ${{ secrets.MAC_PASSWORD }}
         run: |
-          if [ -z "$RDP_PASSWORD" ]; then
-            echo "RDP_PASSWORD secret is required"
+          if [ -z "$MAC_PASSWORD" ]; then
+            echo "MAC_PASSWORD secret missing"
             exit 1
           fi
 
-          sudo useradd -m -s /bin/bash mateenhbr || true
-          echo "mateenhbr:$RDP_PASSWORD" | sudo chpasswd
-          sudo usermod -aG sudo mateenhbr
+          sudo dscl . -passwd /Users/runner "$MAC_PASSWORD"
 
-          sudo tee /home/mateenhbr/.xsession >/dev/null <<'EOF'
-          startxfce4
-          EOF
-
-          sudo chown mateenhbr:mateenhbr /home/mateenhbr/.xsession
-
-          sudo adduser xrdp ssl-cert || true
-          sudo systemctl enable xrdp
-          sudo systemctl restart xrdp
-
-          echo "XFCE and XRDP configured"
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -activate \
+            -configure \
+            -access -on \
+            -users runner \
+            -privs -all \
+            -restart -agent
 
       - name: 3. Connect Tailscale
-        uses: tailscale/github-action@v3
+        uses: tailscale/github-action@v4
         with:
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
 
-      - name: 4. Check Desktop Services
+      - name: 4. Check Tailscale
         run: |
-          echo "===== XRDP STATUS ====="
-          sudo systemctl status xrdp --no-pager || true
-
-          echo "===== NETWORK ====="
+          echo "===== TAILSCALE STATUS ====="
           tailscale status
+
+          echo "===== MAC IP ====="
           tailscale ip -4
 
-          echo "===== DESKTOP ====="
-          xfce4-session --version || true
-
-      - name: 5. Keep Runner Active
+      - name: 5. Check Screen Sharing
         run: |
-          for i in $(seq 1 340); do
+          echo "===== PORT 5900 ====="
+          sudo lsof -nP -iTCP:5900 -sTCP:LISTEN || true
+
+          echo "===== REMOTE MANAGEMENT ====="
+          sudo launchctl list | grep -i remote || true
+
+      - name: 6. Keep Session Active
+        run: |
+          for i in $(seq 1 25); do
+            echo "macOS session active: $i/25"
             sleep 60
-            echo "Ubuntu Desktop running: $i/340"
           done
-
-      - name: 6. Collect Diagnostic Logs
-        if: always()
-        run: |
-          sudo journalctl -u xrdp -n 100 --no-pager || true
-          sudo journalctl -u xrdp-sesman -n 100 --no-pager || true
